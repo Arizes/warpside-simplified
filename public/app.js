@@ -58,7 +58,11 @@ const clock = (ms) => {
 // Playtime is what the tracker watched, not the whole session: a dash when it never saw the player
 // start, a trailing + when it only noticed them part-way in and the real session began earlier.
 const playtime = (p) => (p.pt == null ? '–' : clock(p.pt) + (p.ptFloor ? '+' : ''));
-const emblem = (f, size = 22) => el('img', { src: `${CENSUS}/files/ps2/images/static/${EMBLEM[f] || EMBLEM[4]}.png`, alt: TAG[f] || '', width: size, height: size, loading: 'lazy' });
+const emblem = (f, size = 22) => {
+  const img = el('img', { src: `${CENSUS}/files/ps2/images/static/${EMBLEM[f] || EMBLEM[4]}.png`, alt: TAG[f] || '', width: size, height: size, loading: 'lazy' });
+  img.addEventListener('error', () => img.replaceWith(el('span', { class: `emblem-fallback c${f}`, text: TAG[f] || '' })), { once: true });
+  return img;
+};
 const weaponCell = (name, img) => el('span', { class: 'wep' }, img ? el('img', { src: CENSUS + img, alt: '', loading: 'lazy' }) : null, el('span', { text: name }));
 
 const API = apiBase(location.hostname, document.querySelector('meta[name="api-base"]')?.content);
@@ -150,7 +154,7 @@ function renderLive(s = view.data) {
     bar.append(seg);
   }
   $('factions').replaceChildren(bar, el('div', { class: 'flegend' }, ...s.factions.map((f) =>
-    el('span', {}, emblem(f.f), el('b', { class: `c${f.f}`, text: TAG[f.f] }), `${num(f.k)} kills`))));
+    el('span', {}, emblem(f.f), el('b', { class: `c${f.f}`, text: EMPIRE[f.f] }), el('strong', { text: num(f.k) })))));
   drawPopulation();
 }
 
@@ -477,6 +481,7 @@ function setAlert(msg) {
 async function loadPopulation(redraw = true) {
   try {
     const r = await api(`/api/population?world=${view.world}&range=${view.range}`);
+    if (r.world !== view.world || r.range !== view.range) return;
     view.pop = r.points;
   } catch {
     return; // the board's own call reports an outage; keep showing the last line
@@ -484,17 +489,24 @@ async function loadPopulation(redraw = true) {
   if (redraw && view.tab === 'live') drawPopulation();
 }
 
+let loadVersion = 0;
 async function load() {
+  const version = ++loadVersion;
+  if (view.data?.world !== view.world || view.dataWindow !== view.win) $('find').disabled = true;
   let data;
   try {
     [data] = await Promise.all([api(`/api/stats?world=${view.world}&window=${view.win}`), loadPopulation(false)]);
   } catch {
+    if (version !== loadVersion) return;
     $('status').className = 'pill down';
     $('status').lastElementChild.textContent = 'Tracker unreachable';
     setAlert(view.data ? 'Could not refresh. Showing the last data received; retrying every 30 seconds.' : 'Could not reach the tracker. Retrying every 30 seconds.');
     return;
   }
+  if (version !== loadVersion) return;
   view.data = data;
+  view.dataWindow = view.win;
+  $('find').disabled = false;
   spawnClock = data.spawns ? { serverNow: data.spawns.now, receivedAt: performance.now() } : null;
   setAlert('');
   document.body.classList.remove('loading');
@@ -507,9 +519,62 @@ async function load() {
   }
 }
 
+
+// Keep queries local. Only an explicit click sends a PC name to Fisu.
+let serverList = [];
+function fisuLink(name) {
+  if (!/^[a-z0-9]{1,32}$/i.test(name) || !serverList.some((s) => s.id === view.world && s.platform === 'pc')) return [];
+  const url = new URL('https://ps2.fisu.pw/player/');
+  url.searchParams.set('name', name.toLowerCase());
+  url.searchParams.set('show', 'statistics');
+  return [el('a', { href: url.href, target: '_blank', rel: 'noopener noreferrer', text: `Look up ${name} on Fisu ↗` })];
+}
+
+function renderFinder() {
+  const s = view.data;
+  if (!s || s.world !== view.world) return;
+  const raw = $('find-q').value.trim();
+  const q = raw.toLowerCase();
+  $('find-scope').textContent = `${s.server} · ${view.win} · Overall and empire rankings`;
+  const pool = [...s.players, ...Object.values(s.byFaction).flatMap((group) => group.players)];
+  const unique = [...new Map(pool.map((p) => [p.id, p])).values()];
+  const matches = unique.filter((p) => p.name.toLowerCase().includes(q) || p.tag.toLowerCase().includes(q));
+  const rank = (p) => p.name.toLowerCase() === q ? 0 : p.name.toLowerCase().startsWith(q) ? 1 : 2;
+  matches.sort((a, b) => rank(a) - rank(b) || b.k - a.k);
+  $('find-note').textContent = !matches.length ? 'No matches in these rankings.' : q ? `Showing ${Math.min(8, matches.length)} of ${matches.length} matches` : 'Top players';
+  $('matches').replaceChildren(...matches.slice(0, 8).map((p) => {
+    const row = el('button', { type: 'button' }, who(p), el('span', { text: `${num(p.k)} kills` }));
+    row.addEventListener('click', () => openPlayer(p.id));
+    return row;
+  }));
+  $('external').replaceChildren(...fisuLink(raw));
+}
+
+function setupFinder() {
+  $('find').addEventListener('click', () => {
+    $('find-q').value = '';
+    renderFinder();
+    $('finder').showModal();
+  });
+  $('find-q').addEventListener('input', renderFinder);
+  $('find-q').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.isComposing) $('matches').querySelector('button')?.click();
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== '/' || e.ctrlKey || e.altKey || e.metaKey || e.target.matches('input,textarea,select') || document.querySelector('dialog[open]')) return;
+    e.preventDefault();
+    $('find').click();
+  });
+}
+
 async function openPlayer(id) {
+  const fromSearch = $('finder').open;
+  const world = view.world;
+  const win = view.win;
   try {
     const p = await api(`/api/player?world=${view.world}&window=${view.win}&id=${encodeURIComponent(id)}`);
+    if (world !== view.world || win !== view.win || (fromSearch && !$('finder').open)) return;
+    $('p-fisu').replaceChildren(...fisuLink(p.name));
     $('p-outfit').textContent = p.outfit ? `${p.tag ? `[${p.tag}] ` : ''}${p.outfit}` : 'No outfit';
     $('p-name').textContent = p.name;
     $('p-name').className = `c${p.faction}`;
@@ -519,7 +584,7 @@ async function openPlayer(id) {
     drawChart($('p-chart'), p.hourly);
     $('p-weapons').replaceChildren(...p.weapons.map((w) => el('li', {}, weaponCell(w.name, w.img), el('span', { text: `${num(w.kills)} kills` }))));
     if (!$('player').open) $('player').showModal();
-  } catch { /* player left the window between refreshes: ignore */ }
+  } catch { if (fromSearch) $('find-note').textContent = 'Player details unavailable. Try again or change the time window.'; }
 }
 
 async function openOnline(empire) {
@@ -588,6 +653,7 @@ function renderWorlds(servers, platform, onPick) {
 }
 function setupServers(list) {
   const servers = normaliseServers(list);
+  serverList = servers;
   if (!servers.some((s) => s.id === view.world)) view.world = servers[0].id;
   const platforms = platformsOf(servers);
   const platformOf = (id) => servers.find((s) => s.id === id)?.platform;
@@ -630,7 +696,8 @@ async function init() {
   for (const key of ['players', 'outfits']) {
     $(`${key}-q`).addEventListener('input', (e) => { view[key].q = e.target.value.trim(); RENDER[key](); });
   }
-  for (const [dlg, close] of [['player', 'p-close'], ['online', 'o-close']]) {
+  setupFinder();
+  for (const [dlg, close] of [['finder', 'find-close'], ['player', 'p-close'], ['online', 'o-close']]) {
     $(close).addEventListener('click', () => $(dlg).close());
     $(dlg).addEventListener('click', (e) => { if (e.target === $(dlg)) $(dlg).close(); });
   }
