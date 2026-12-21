@@ -49,6 +49,10 @@
         <p class="eyebrow" id="server-line">PlanetSide 2</p>
         <h1 id="view-title">Live leaderboard</h1>
       </div>
+      <button type="button" id="find" aria-haspopup="dialog" disabled>
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+        Find a player <kbd>/</kbd>
+      </button>
       <dl class="tiles">
         <div class="tile"><dd id="t-kills">–</dd><dt>Kills</dt></div>
         <div class="tile"><dd id="t-players">–</dd><dt>Players online</dt></div>
@@ -72,10 +76,10 @@
             <div class="chart pop" id="chart"></div>
             <div class="poptip" id="pop-tip" hidden></div>
           </div>
-          <p class="note small">Current online sessions tracked from Daybreak logins, logouts and combat events; independent of the leaderboard window. The chart records one sample a minute. Players already connected may be missing until observed, and missed logouts can leave stale sessions. Totals include players whose empire lookup is pending. Pick an empire above to see who is online.</p>
+          <details class="tracking"><summary>How player counts work</summary><p class="note small">Current online sessions tracked from Daybreak logins, logouts and combat events; independent of the leaderboard window. The chart records one sample a minute. Players already connected may be missing until observed, and missed logouts can leave stale sessions. Totals include players whose empire lookup is pending. Pick an empire above to see who is online.</p></details>
         </div>
         <div>
-          <h2>Empire share</h2>
+          <h2>Kill share by empire</h2>
           <div id="factions"></div>
         </div>
       </section>
@@ -155,11 +159,24 @@
     </div>
   </main>
 
+  <dialog id="finder" aria-labelledby="find-title">
+    <div class="dlg">
+      <button class="close" id="find-close" aria-label="Close">×</button>
+      <h2 id="find-title">Find a player</h2>
+      <label for="find-q" id="find-scope"></label>
+      <input type="search" autofocus id="find-q" autocomplete="off" spellcheck="false" maxlength="32" placeholder="Player name or outfit tag">
+      <p id="find-note" role="status"></p>
+      <div id="matches"></div>
+      <div id="external"></div>
+    </div>
+  </dialog>
+
   <dialog id="player" aria-labelledby="p-name">
     <div class="dlg">
       <button class="close" id="p-close" aria-label="Close">×</button>
       <p class="eyebrow" id="p-outfit"></p>
       <div class="namerow"><h2 id="p-name"></h2><span class="br" id="p-br" title="Battle rank"></span></div>
+      <div id="p-fisu"></div>
       <dl class="tiles small" id="p-tiles"></dl>
       <h3>Kills per hour</h3>
       <div class="chart small" id="p-chart"></div>
