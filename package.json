@@ -18,7 +18,7 @@
     "deploy": "wrangler deploy",
     "predeploy:site": "node scripts/fetch-map-assets.mjs",
     "deploy:site": "wrangler deploy -c wrangler.site.jsonc",
-    "test": "node --test test/"
+    "test": "node --test"
   },
   "devDependencies": {
     "wrangler": "4.152.0"
