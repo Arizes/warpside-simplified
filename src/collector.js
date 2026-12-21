@@ -107,7 +107,7 @@ export function createCollector({ env = {}, store, openSocket, waitUntil = (p) =
   }
 
   /**
-   * Resolves queued names and weapons. Driven by incoming events, not a timer: a timer callback
+   * Resolves queued names and weapons. Driven by events and watchdog ticks: a timer callback
    * has no I/O context in a Durable Object, and events arrive constantly anyway.
    */
   function maybeFlush() {
@@ -167,7 +167,7 @@ export function createCollector({ env = {}, store, openSocket, waitUntil = (p) =
         const owners = await fetchOwnership(census, SERVERS[world].ns, world, ZONE_IDS);
         map.owners[world] = { ...map.owners[world], ...owners };
       } catch (err) {
-        console.warn('ownership poll failed:', err.message);
+        console.warn('ownership poll failed:', SERVERS[world].name, err.message);
       }
     }
   }
@@ -184,6 +184,7 @@ export function createCollector({ env = {}, store, openSocket, waitUntil = (p) =
   /** One watchdog cycle. Called from the Durable Object alarm or the Node interval. */
   async function tick() {
     ticks++;
+    maybeFlush(); // Retry pending lookups even when the event stream is quiet.
     const now = Date.now();
     for (const [env_, ws] of Object.entries(sockets)) {
       if (now - lastMsg[env_] > STALE_MS) {

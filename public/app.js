@@ -77,6 +77,7 @@ function buildTable({ cols, rows, sort, onSort, onRow, empty }) {
     if (c.sort && onSort) {
       th.setAttribute('aria-sort', sort.key === c.sort ? (sort.dir < 0 ? 'descending' : 'ascending') : 'none');
       const b = el('button', { type: 'button', class: 'sortbtn', text: c.label });
+      if (c.hint) b.title = c.hint;
       b.addEventListener('click', () => onSort(c.sort));
       th.append(b);
     } else {
@@ -177,7 +178,10 @@ function renderPlayers() {
       { label: 'Deaths', n: true, sort: 'd', cell: (p) => num(p.d) },
       { label: 'K/D', n: true, sort: 'kd', cell: kdText },
       { label: 'KPM', n: true, sort: 'kpm', cell: (p) => p.kpm.toFixed(2) },
-      { label: 'Playtime', n: true, sort: 'pt', cell: playtime },
+      {
+        label: 'Session', n: true, sort: 'pt', cell: playtime,
+        hint: 'Current session within the selected window. A dash means offline or unknown. + means tracking began after login.',
+      },
       { label: 'Top weapon', cell: (p) => weaponCell(p.weapon, p.weaponImg) },
     ],
     rows, sort: st.sort, onSort: (k) => toggleSort(st, k, renderPlayers), onRow: (p) => openPlayer(p.id),

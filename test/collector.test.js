@@ -172,3 +172,32 @@ test('the file store round-trips state, map and geometry', async () => {
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test('watchdog retries a failed weapon lookup without another stream event', async (t) => {
+  let now = Date.now();
+  t.mock.method(Date, 'now', () => now);
+  const sockets = {};
+  const pending = [];
+  let attempts = 0;
+  const collector = createCollector({
+    env: { CENSUS_SERVICE_ID: 'test' },
+    store: memoryStore(),
+    openSocket: async (env) => (sockets[env] = fakeSocket()),
+    waitUntil: (job) => pending.push(job),
+    fetchImpl: async (url) => {
+      if (!url.includes('/item?')) return stubFetch();
+      if (++attempts === 1) throw new Error('timeout');
+      return Response.json({ item_list: [{ item_id: '43', name: { en: 'Rifle' } }] });
+    },
+  });
+  await collector.restore();
+  await collector.ensure();
+  sockets.ps2ps4us.emit('message', { data: death(now) });
+  await Promise.all(pending);
+  assert.equal(attempts, 1);
+  now += 30_000;
+  await collector.tick();
+  await Promise.all(pending);
+  assert.equal(attempts, 2);
+  assert.equal(collector.state.items['43'].n, 'Rifle');
+});
