@@ -7,7 +7,7 @@ const BATCH = 100;
 export async function censusGet({ serviceId, fetchImpl = fetch }, ns, coll, query) {
   const url = `https://census.daybreakgames.com/s:${serviceId}/get/${ns}/${coll}?${query}`;
   const r = await fetchImpl(url, { signal: AbortSignal.timeout(15000) });
-  if (!r.ok) throw new Error(`Census HTTP ${r.status}`);
+  if (!r.ok) throw Object.assign(new Error(`Census HTTP ${r.status}`), { status: r.status });
   const j = await r.json();
   if (j.error || j.errorCode) throw new Error(`Census ${j.error || j.errorCode}`);
   const list = j[`${coll}_list`];
@@ -71,7 +71,8 @@ export function createLookups({ serviceId, state, fetchImpl = fetch, now = Date.
   const refreshChars = new Set(); // spawn owners need recent outfit membership, not a day-old cache
   const pendItems = {};
   const pendOutfits = {};
-  let backoffUntil = 0;
+  const retryAt = new Map();
+  let serviceRetryAt = 0;
 
   const queue = (m, ns, id) => {
     if (typeof id === 'string' && ID.test(id) && id !== '0') (m[ns] ||= new Set()).add(id);
@@ -79,12 +80,33 @@ export function createLookups({ serviceId, state, fetchImpl = fetch, now = Date.
 
   const census = (ns, coll, query) => censusGet({ serviceId, fetchImpl }, ns, coll, query);
 
-  async function flush() {
-    if (now() < backoffUntil) return;
+  // Serialize requests so the collector stays within its request budget. Only
+  // explicit rate limits and service outages pause unrelated queues.
+  async function runBatch(ns, collection, pending, needed, resolve) {
+    const key = ns + '/' + collection;
+    if (now() < serviceRetryAt || now() < (retryAt.get(key) || 0)) return;
+    const ids = [];
+    for (const id of pending) {
+      if (needed(id)) ids.push(id);
+      else pending.delete(id);
+      if (ids.length === BATCH) break;
+    }
+    if (!ids.length) return;
     try {
-      for (const ns of Object.keys(pendChars)) {
-        const ids = [...pendChars[ns]].filter((id) => !state.chars[id] || refreshChars.has(id)).slice(0, BATCH);
-        if (!ids.length) continue;
+      await resolve(ids);
+      for (const id of ids) pending.delete(id);
+      retryAt.delete(key);
+    } catch (err) {
+      const until = now() + 30_000;
+      if (err.status === 429 || err.status === 503) serviceRetryAt = until;
+      else retryAt.set(key, until);
+      console.warn('census lookup failed', key, 'backing off 30s:', err.message);
+    }
+  }
+
+  async function flush() {
+    for (const [ns, pending] of Object.entries(pendChars)) {
+      await runBatch(ns, 'character', pending, (id) => !state.chars[id] || refreshChars.has(id), async (ids) => {
         const list = await census(
           ns,
           'character',
@@ -106,27 +128,21 @@ export function createLookups({ serviceId, state, fetchImpl = fetch, now = Date.
         // deleted / unknown characters: cache a placeholder so we do not ask again
         for (const id of ids) state.chars[id] ||= { n: `#${id}`, f: 0, br: 0, p: 0, oid: null, tag: '', on: '' };
         for (const id of ids) refreshChars.delete(id);
-        ids.forEach((id) => pendChars[ns].delete(id));
-      }
-      for (const ns of Object.keys(pendItems)) {
-        const ids = [...pendItems[ns]].filter((id) => !state.items[id]).slice(0, BATCH);
-        ids.forEach((id) => pendItems[ns].delete(id));
-        if (!ids.length) continue;
+      });
+    }
+    for (const [ns, pending] of Object.entries(pendItems)) {
+      await runBatch(ns, 'item', pending, (id) => !state.items[id], async (ids) => {
         const list = await census(ns, 'item', `item_id=${ids.join(',')}&c:show=item_id,name.en,image_path`);
         for (const it of list) state.items[it.item_id] = { n: it.name?.en || `Item ${it.item_id}`, img: it.image_path || '' };
         for (const id of ids) state.items[id] ||= { n: `Item ${id}`, img: '' };
-      }
-      for (const ns of Object.keys(pendOutfits)) {
-        const ids = [...pendOutfits[ns]].filter((id) => !state.outfits[id]).slice(0, BATCH);
-        ids.forEach((id) => pendOutfits[ns].delete(id));
-        if (!ids.length) continue;
+      });
+    }
+    for (const [ns, pending] of Object.entries(pendOutfits)) {
+      await runBatch(ns, 'outfit', pending, (id) => !state.outfits[id], async (ids) => {
         const list = await census(ns, 'outfit', `outfit_id=${ids.join(',')}&c:show=outfit_id,alias,name`);
         for (const o of list) state.outfits[o.outfit_id] = { tag: String(o.alias || '').slice(0, 8), name: String(o.name || '').slice(0, 64) };
         for (const id of ids) state.outfits[id] ||= { tag: '', name: '' };
-      }
-    } catch (err) {
-      console.warn('census lookup failed, backing off 30s:', err.message);
-      backoffUntil = now() + 30e3;
+      });
     }
   }
 
